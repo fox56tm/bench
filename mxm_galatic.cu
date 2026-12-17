@@ -238,7 +238,7 @@ static inline std::uint64_t calc_hash(const CSR<GalaticPair>& hR) {
     #define GALATIC_INPUT_PER_THREAD 4
 #endif
 #ifndef GALATIC_RETAIN_PER_THREAD
-    #define GALATIC_RETAIN_PER_THREAD 4
+    #define GALATIC_RETAIN_PER_THREAD 2
 #endif
 #ifndef GALATIC_MAX_CHUNKS
     #define GALATIC_MAX_CHUNKS 16

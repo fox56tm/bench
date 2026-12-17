@@ -95,7 +95,7 @@ def main():
         f"BlocksPerMP={os.environ.get('BLOCKS_PER_MP', '1')}, "
         f"NNZPerThread={os.environ.get('NNZ_PER_THREAD', '2')}, "
         f"InputPerThread={os.environ.get('INPUT_PER_THREAD', '4')}, "
-        f"RetainPerThread={os.environ.get('RETAIN_PER_THREAD', '4')}, "
+        f"RetainPerThread={os.environ.get('RETAIN_PER_THREAD', '2')}, "
         f"MaxChunks={os.environ.get('MAX_CHUNKS', '16')}, "
         f"MaxChunksGen={os.environ.get('MAX_CHUNKS_GEN', '256')}, "
         f"PathOpts={os.environ.get('PATH_OPTIONS', '8')}"

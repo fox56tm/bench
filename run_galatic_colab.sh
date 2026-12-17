@@ -11,12 +11,12 @@
 #   --verify-each-iter 0|1     (default: 1)
 #   --skip-download            Do not download missing matrices via wget
 #
-# Tile parameters (default matches GALATIC: 256, 1, 2, 4, 4, 16, 256, 8):
+# Tile parameters (default: 256, 1, 2, 4, 2, 16, 256, 8):
 #   --threads N                THREADS=256
 #   --blocks-per-mp N          BLOCKS_PER_MP=1
 #   --nnz-per-thread N         NNZ_PER_THREAD=2
 #   --input-per-thread N       INPUT_PER_THREAD=4
-#   --retain-per-thread N      RETAIN_PER_THREAD=4
+#   --retain-per-thread N      RETAIN_PER_THREAD=2
 #   --max-chunks N             MAX_CHUNKS=16
 #   --max-chunks-gen N         MAX_CHUNKS_GEN=256
 #   --path-options N           PATH_OPTIONS=8
@@ -37,12 +37,12 @@ SEMIRINGS="${SEMIRINGS:-plus_times min_plus lor_land pair_min pair_plus}"
 VERIFY_EACH_ITER="${VERIFY_EACH_ITER:-1}"
 SKIP_DOWNLOAD="${SKIP_DOWNLOAD:-0}"
 
-# Tile parameters (default matches GALATIC default_scheduling_traits.h)
+# Tile parameters
 THREADS="${THREADS:-256}"
 BLOCKS_PER_MP="${BLOCKS_PER_MP:-1}"
 NNZ_PER_THREAD="${NNZ_PER_THREAD:-2}"
 INPUT_PER_THREAD="${INPUT_PER_THREAD:-4}"
-RETAIN_PER_THREAD="${RETAIN_PER_THREAD:-4}"
+RETAIN_PER_THREAD="${RETAIN_PER_THREAD:-2}"
 MAX_CHUNKS="${MAX_CHUNKS:-16}"
 MAX_CHUNKS_GEN="${MAX_CHUNKS_GEN:-256}"
 PATH_OPTIONS="${PATH_OPTIONS:-8}"
