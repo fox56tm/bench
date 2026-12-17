@@ -113,32 +113,25 @@ CCCL_INC=""
 if command -v nvcc >/dev/null 2>&1; then
     NVCC_ROOT="$(cd "$(dirname "$(command -v nvcc)")/.." && pwd)"
     for d in \
-        "$NVCC_ROOT/include" \
         "$NVCC_ROOT/include/cccl" \
-        "$NVCC_ROOT/targets/x86_64-linux/include" \
         "$NVCC_ROOT/targets/x86_64-linux/include/cccl" \
-        "/usr/local/cuda/include" \
         "/usr/local/cuda/include/cccl" \
-        "/usr/local/cuda/targets/x86_64-linux/include" \
         "/usr/local/cuda/targets/x86_64-linux/include/cccl"; do
-        if [ -f "$d/cub/iterator/transform_input_iterator.cuh" ]; then
+        if [ -f "$d/cub/cub.cuh" ]; then
             CCCL_INC="-I$d"
             break
         fi
     done
     if [ -z "$CCCL_INC" ]; then
-        found_hdr="$(find -L /usr/local/cuda* /usr/include -name transform_input_iterator.cuh 2>/dev/null | head -n1 || true)"
+        found_hdr="$(find -L /usr/local/cuda* /usr/include -name cub.cuh 2>/dev/null | head -n1 || true)"
         if [ -n "$found_hdr" ]; then
-            CCCL_INC="-I$(cd "$(dirname "$found_hdr")/../.." && pwd)"
+            CCCL_INC="-I$(cd "$(dirname "$found_hdr")/.." && pwd)"
         fi
     fi
-    if [ -z "$CCCL_INC" ]; then
-        echo ">>> cub/iterator/transform_input_iterator.cuh not found in system CUDA; cloning NVIDIA/cub..."
-        if [ ! -d "$DIR/cub/cub" ]; then
-            git clone --depth 1 https://github.com/NVIDIA/cub.git "$DIR/cub"
-        fi
-        CCCL_INC="-I$DIR/cub"
-    fi
+    # CUDA 13.0 (CCCL 3.0) removed unused <cub/iterator/transform_input_iterator.cuh>
+    mkdir -p "$DIR/compat_inc/cub/iterator"
+    printf '#pragma once\n' > "$DIR/compat_inc/cub/iterator/transform_input_iterator.cuh"
+    CCCL_INC="$CCCL_INC -idirafter $DIR/compat_inc"
 else
     echo "ERROR: nvcc not found in PATH" >&2
     exit 1
