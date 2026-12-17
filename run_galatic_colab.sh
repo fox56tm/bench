@@ -129,9 +129,11 @@ if command -v nvcc >/dev/null 2>&1; then
         fi
     fi
     # CUDA 13.0 (CCCL 3.0) removed unused <cub/iterator/transform_input_iterator.cuh>
-    mkdir -p "$DIR/compat_inc/cub/iterator"
-    printf '#pragma once\n' > "$DIR/compat_inc/cub/iterator/transform_input_iterator.cuh"
-    CCCL_INC="$CCCL_INC -idirafter $DIR/compat_inc"
+    if ! find -L /usr/local/cuda* /usr/include -name transform_input_iterator.cuh 2>/dev/null | grep -q .; then
+        mkdir -p "$DIR/compat_inc/cub/iterator"
+        printf '#pragma once\n' > "$DIR/compat_inc/cub/iterator/transform_input_iterator.cuh"
+        CCCL_INC="$CCCL_INC -I$DIR/compat_inc"
+    fi
 else
     echo "ERROR: nvcc not found in PATH" >&2
     exit 1
