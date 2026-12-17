@@ -7,19 +7,14 @@
 #include "CSR.cuh"
 #include "SemiRingInterface.h"
 #include "dCSR.cuh"
-struct GalaticCubMin {
-    template<typename T>
-    __device__ __forceinline__ T operator()(const T& a, const T& b) const {
-        return a < b ? a : b;
-    }
-};
-
-struct GalaticCubMax {
-    template<typename T>
-    __device__ __forceinline__ T operator()(const T& a, const T& b) const {
-        return a > b ? a : b;
-    }
-};
+#include <cub/cub.cuh>
+#if defined(CCCL_MAJOR_VERSION) && CCCL_MAJOR_VERSION >= 3
+    #include <cuda/functional>
+CUB_NAMESPACE_BEGIN
+using Min = ::cuda::minimum<>;
+using Max = ::cuda::maximum<>;
+CUB_NAMESPACE_END
+#endif
 
 #include "device/Multiply.cuh"
 
@@ -320,7 +315,7 @@ static int run_bench(const std::string& path,
         }
         if (verify_each_iter) {
             CSR<ValT> hR;
-            convert(hR, dR, 0);
+            convert(hR, dR);
             cudaDeviceSynchronize();
             last_nnz      = hR.nnz;
             last_checksum = calc_checksum(hR);
@@ -336,7 +331,7 @@ static int run_bench(const std::string& path,
 
     if (!verify_each_iter) {
         CSR<ValT> hR;
-        convert(hR, dR, 0);
+        convert(hR, dR);
         cudaDeviceSynchronize();
         last_nnz      = hR.nnz;
         last_checksum = calc_checksum(hR);
