@@ -7,7 +7,7 @@
 #                              (default: amazon-2008 amazon0302 roadNet-CA coAuthorsCiteseer belgium_osm cit-Patents coPapersDBLP)
 #   --semirings "..."          (default: "plus_times min_plus lor_land pair_min pair_plus")
 #   --warmup N                 (default: 5)
-#   --niters N                 (default: 15)
+#   --niters N                 (default: 30)
 #   --verify-each-iter 0|1     (default: 1)
 #   --skip-download            Do not download missing matrices via wget
 #
@@ -32,7 +32,7 @@ SCRIPT_PATH="$DIR/$(basename "${BASH_SOURCE[0]}")"
 cd "$DIR"
 
 WARMUP="${WARMUP:-5}"
-NITERS="${NITERS:-15}"
+NITERS="${NITERS:-30}"
 SEMIRINGS="${SEMIRINGS:-plus_times min_plus lor_land pair_min pair_plus}"
 VERIFY_EACH_ITER="${VERIFY_EACH_ITER:-1}"
 SKIP_DOWNLOAD="${SKIP_DOWNLOAD:-0}"
