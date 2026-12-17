@@ -1,0 +1,336 @@
+#!/usr/bin/env bash
+# Run GALATIC (CUDA) and spla (OpenCL) SpGEMM benchmarks on the same GPU (Google Colab ready)
+# Usage: ./run_galatic_colab.sh [options] [graph1|path1.mtx ...]
+#
+# Options / Env:
+#   --graphs "..."             Space-separated graph names or .mtx paths
+#                              (default: amazon-2008 amazon0302 roadNet-CA coAuthorsCiteseer belgium_osm cit-Patents coPapersDBLP)
+#   --semirings "..."          (default: "plus_times min_plus lor_land pair_min pair_plus")
+#   --warmup N                 (default: 5)
+#   --niters N                 (default: 15)
+#   --verify-each-iter 0|1     (default: 1)
+#   --skip-download            Do not download missing matrices via wget
+#
+# Tile parameters (default matches GALATIC: 256, 1, 2, 4, 4, 16, 256, 8):
+#   --threads N                THREADS=256
+#   --blocks-per-mp N          BLOCKS_PER_MP=1
+#   --nnz-per-thread N         NNZ_PER_THREAD=2
+#   --input-per-thread N       INPUT_PER_THREAD=4
+#   --retain-per-thread N      RETAIN_PER_THREAD=4
+#   --max-chunks N             MAX_CHUNKS=16
+#   --max-chunks-gen N         MAX_CHUNKS_GEN=256
+#   --path-options N           PATH_OPTIONS=8
+#
+# Repo overrides:
+#   SPLA_REPO=https://github.com/fox56tm/spla.git   SPLA_BRANCH=mxm-opencl
+#   GALATIC_REPO=https://github.com/richardlett/GALATIC.git
+
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_PATH="$DIR/$(basename "${BASH_SOURCE[0]}")"
+cd "$DIR"
+
+WARMUP="${WARMUP:-5}"
+NITERS="${NITERS:-15}"
+SEMIRINGS="${SEMIRINGS:-plus_times min_plus lor_land pair_min pair_plus}"
+VERIFY_EACH_ITER="${VERIFY_EACH_ITER:-1}"
+SKIP_DOWNLOAD="${SKIP_DOWNLOAD:-0}"
+
+# Tile parameters (default matches GALATIC default_scheduling_traits.h)
+THREADS="${THREADS:-256}"
+BLOCKS_PER_MP="${BLOCKS_PER_MP:-1}"
+NNZ_PER_THREAD="${NNZ_PER_THREAD:-2}"
+INPUT_PER_THREAD="${INPUT_PER_THREAD:-4}"
+RETAIN_PER_THREAD="${RETAIN_PER_THREAD:-4}"
+MAX_CHUNKS="${MAX_CHUNKS:-16}"
+MAX_CHUNKS_GEN="${MAX_CHUNKS_GEN:-256}"
+PATH_OPTIONS="${PATH_OPTIONS:-8}"
+
+SPLA_REPO="${SPLA_REPO:-https://github.com/fox56tm/spla.git}"
+SPLA_BRANCH="${SPLA_BRANCH:-mxm-opencl}"
+GALATIC_REPO="${GALATIC_REPO:-https://github.com/richardlett/GALATIC.git}"
+SPLA_DIR="${SPLA_DIR:-$DIR/spla}"
+GALATIC_DIR="${GALATIC_DIR:-$DIR/GALATIC}"
+MATRICES_DIR="${MATRICES_DIR:-$DIR/matrices}"
+
+DEFAULT_GRAPHS=(amazon-2008 amazon0302 roadNet-CA coAuthorsCiteseer belgium_osm cit-Patents coPapersDBLP)
+CLI_GRAPHS=()
+
+usage() {
+    sed -n '2,28p' "$SCRIPT_PATH" | sed 's/^# \{0,1\}//'
+    exit 0
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage ;;
+        --graphs) GRAPHS="$2"; shift 2 ;;
+        --semirings) SEMIRINGS="$2"; shift 2 ;;
+        --warmup) WARMUP="$2"; shift 2 ;;
+        --niters) NITERS="$2"; shift 2 ;;
+        --verify-each-iter) VERIFY_EACH_ITER="$2"; shift 2 ;;
+        --skip-download) SKIP_DOWNLOAD=1; shift ;;
+        --threads) THREADS="$2"; shift 2 ;;
+        --blocks-per-mp) BLOCKS_PER_MP="$2"; shift 2 ;;
+        --nnz-per-thread) NNZ_PER_THREAD="$2"; shift 2 ;;
+        --input-per-thread) INPUT_PER_THREAD="$2"; shift 2 ;;
+        --retain-per-thread) RETAIN_PER_THREAD="$2"; shift 2 ;;
+        --max-chunks) MAX_CHUNKS="$2"; shift 2 ;;
+        --max-chunks-gen) MAX_CHUNKS_GEN="$2"; shift 2 ;;
+        --path-options) PATH_OPTIONS="$2"; shift 2 ;;
+        --) shift; CLI_GRAPHS+=("$@"); break ;;
+        -*) echo "Unknown option: $1" >&2; exit 2 ;;
+        *) CLI_GRAPHS+=("$1"); shift ;;
+    esac
+done
+
+OUT_GAL_CSV="$DIR/results_galatic.csv"
+OUT_SPLA_CSV="$DIR/results_spla.csv"
+OUT_GAL_ITERS_CSV="$DIR/iter_checks_galatic.csv"
+OUT_SPLA_ITERS_CSV="$DIR/iter_checks_spla.csv"
+
+echo "=== Tile config: Threads=$THREADS BlocksPerMP=$BLOCKS_PER_MP NNZPerThread=$NNZ_PER_THREAD InputPerThread=$INPUT_PER_THREAD RetainPerThread=$RETAIN_PER_THREAD MaxChunks=$MAX_CHUNKS MaxChunksGen=$MAX_CHUNKS_GEN PathOpts=$PATH_OPTIONS ==="
+
+echo "=== [1/4] Preparing repositories (GALATIC + spla:$SPLA_BRANCH) ==="
+if [ ! -d "$GALATIC_DIR/.git" ] && [ ! -d "$GALATIC_DIR/include" ]; then
+    git clone --depth 1 "$GALATIC_REPO" "$GALATIC_DIR"
+fi
+if [ ! -d "$SPLA_DIR/.git" ] && [ ! -d "$SPLA_DIR/CMakeLists.txt" ]; then
+    git clone --depth 1 --branch "$SPLA_BRANCH" "$SPLA_REPO" "$SPLA_DIR"
+fi
+
+if [ -z "${CUDA_ARCH:-}" ]; then
+    if command -v nvidia-smi >/dev/null 2>&1; then
+        SM="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -n1 | tr -d '.\r ')"
+        CUDA_ARCH="sm_${SM:-75}"
+    else
+        CUDA_ARCH="sm_75"
+    fi
+fi
+
+CCCL_INC=""
+if command -v nvcc >/dev/null 2>&1; then
+    NVCC_ROOT="$(cd "$(dirname "$(command -v nvcc)")/.." && pwd)"
+    for d in \
+        "$NVCC_ROOT/include/cccl" \
+        "$NVCC_ROOT/targets/x86_64-linux/include/cccl" \
+        "/usr/local/cuda/include/cccl" \
+        "/usr/local/cuda/targets/x86_64-linux/include/cccl"; do
+        if [ -f "$d/cub/iterator/transform_input_iterator.cuh" ]; then
+            CCCL_INC="-I$d"
+            break
+        fi
+    done
+    if [ -z "$CCCL_INC" ]; then
+        found_hdr="$(find /usr/local/cuda* /usr/include -name transform_input_iterator.cuh 2>/dev/null | head -n1 || true)"
+        if [ -n "$found_hdr" ]; then
+            CCCL_INC="-I$(cd "$(dirname "$found_hdr")/../.." && pwd)"
+        fi
+    fi
+else
+    echo "ERROR: nvcc not found in PATH" >&2
+    exit 1
+fi
+
+echo "=== [2/4] Building mxm_galatic (CUDA, $CUDA_ARCH ${CCCL_INC}) ==="
+nvcc -O3 -std=c++17 --expt-relaxed-constexpr -arch="$CUDA_ARCH" \
+    -DGALATIC_THREADS="$THREADS" \
+    -DGALATIC_BLOCKS_PER_MP="$BLOCKS_PER_MP" \
+    -DGALATIC_NNZ_PER_THREAD="$NNZ_PER_THREAD" \
+    -DGALATIC_INPUT_PER_THREAD="$INPUT_PER_THREAD" \
+    -DGALATIC_RETAIN_PER_THREAD="$RETAIN_PER_THREAD" \
+    -DGALATIC_MAX_CHUNKS="$MAX_CHUNKS" \
+    -DGALATIC_MAX_CHUNKS_GEN="$MAX_CHUNKS_GEN" \
+    -DGALATIC_PATH_OPTIONS="$PATH_OPTIONS" \
+    $CCCL_INC -I"$GALATIC_DIR/include" -I"$GALATIC_DIR/source" \
+    "$DIR/mxm_galatic.cu" -o "$DIR/mxm_galatic"
+
+echo "=== [3/4] Building spla (OpenCL) + mxm_spla ==="
+cmake -S "$SPLA_DIR" -B "$SPLA_DIR/build" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DSPLA_BUILD_TESTS=OFF \
+    -DSPLA_BUILD_EXAMPLES=OFF \
+    -DSPLA_BUILD_OPENCL=ON \
+    -DSPLA_FORCE_SIMD16=OFF
+cmake --build "$SPLA_DIR/build" --target spla -j"$(nproc)"
+g++ -O2 -std=c++17 "$DIR/mxm_spla.cpp" \
+    -I"$SPLA_DIR/include" -L"$SPLA_DIR/build" -lspla_x64 \
+    -Wl,-rpath,"$SPLA_DIR/build" -o "$DIR/mxm_spla"
+
+suitesparse_group() {
+    case "$1" in
+        amazon-2008) echo "LAW" ;;
+        amazon0302|roadNet-CA|cit-Patents) echo "SNAP" ;;
+        coAuthorsCiteseer|belgium_osm|coPapersDBLP) echo "DIMACS10" ;;
+        *) return 1 ;;
+    esac
+}
+
+resolve_or_download_mtx() {
+    local item="$1"
+    if [ -f "$item" ]; then
+        echo "$item"
+        return 0
+    fi
+
+    local name="${item%.mtx}"
+    if [ -f "$MATRICES_DIR/$name/$name.mtx" ]; then
+        echo "$MATRICES_DIR/$name/$name.mtx"
+        return 0
+    fi
+    if [ -f "$MATRICES_DIR/$name.mtx" ]; then
+        echo "$MATRICES_DIR/$name.mtx"
+        return 0
+    fi
+
+    if [ "$SKIP_DOWNLOAD" = "1" ]; then
+        echo "ERROR: matrix '$item' not found and SKIP_DOWNLOAD=1" >&2
+        return 1
+    fi
+
+    local group
+    if [[ "$name" == */* ]]; then
+        group="${name%%/*}"
+        name="${name##*/}"
+    else
+        group="$(suitesparse_group "$name")" || {
+            echo "ERROR: unknown SuiteSparse group for '$item' (pass Group/Name or .mtx path)" >&2
+            return 1
+        }
+    fi
+
+    mkdir -p "$MATRICES_DIR"
+    local url="https://suitesparse-collection-website.herokuapp.com/MM/${group}/${name}.tar.gz"
+    local tmp_tgz="$MATRICES_DIR/${name}.tar.gz"
+    echo ">>> Downloading $group/$name from SuiteSparse..." >&2
+    wget -q --show-progress -O "$tmp_tgz" "$url"
+    tar -xzf "$tmp_tgz" -C "$MATRICES_DIR"
+    rm -f "$tmp_tgz"
+
+    if [ -f "$MATRICES_DIR/$name/$name.mtx" ]; then
+        echo "$MATRICES_DIR/$name/$name.mtx"
+        return 0
+    fi
+    echo "ERROR: extracted archive did not contain $MATRICES_DIR/$name/$name.mtx" >&2
+    return 1
+}
+
+declare -a GRAPH_SPECS=()
+if [ "${#CLI_GRAPHS[@]}" -gt 0 ]; then
+    GRAPH_SPECS=("${CLI_GRAPHS[@]}")
+elif [ -n "${GRAPHS:-}" ]; then
+    read -r -a GRAPH_SPECS <<< "$GRAPHS"
+else
+    GRAPH_SPECS=("${DEFAULT_GRAPHS[@]}")
+fi
+
+declare -a GRAPH_FILES=()
+for spec in "${GRAPH_SPECS[@]}"; do
+    GRAPH_FILES+=("$(resolve_or_download_mtx "$spec")")
+done
+
+read -r -a SEMIRING_LIST <<< "$SEMIRINGS"
+
+echo "graph,semiring,N,nnz_A,nnz_R,checksum,hash,mean_ms,min_ms" > "$OUT_GAL_CSV"
+echo "graph,semiring,N,nnz_A,nnz_R,checksum,hash,mean_ms,min_ms" > "$OUT_SPLA_CSV"
+echo "graph,semiring,iter,nnz_R,checksum,hash" > "$OUT_GAL_ITERS_CSV"
+echo "graph,semiring,iter,nnz_R,checksum,hash" > "$OUT_SPLA_ITERS_CSV"
+
+record_row() {
+    local prefix="$1"
+    local gname="$2"
+    local sr="$3"
+    local line="$4"
+    local out_csv="$5"
+    if [ -z "$line" ]; then
+        echo "FAILED ($prefix): $gname [$sr]" >&2
+        echo "$gname,$sr,FAILED,,,,,," >> "$out_csv"
+        return 0
+    fi
+    local N nnzA nnzR csum hval mean minv
+    N="$(echo "$line" | sed -n 's/.* N=\([^ ]*\).*/\1/p')"
+    nnzA="$(echo "$line" | sed -n 's/.* nnz(A)=\([^ ]*\).*/\1/p')"
+    nnzR="$(echo "$line" | sed -n 's/.* nnz(R)=\([^ ]*\).*/\1/p')"
+    csum="$(echo "$line" | sed -n 's/.* checksum=\([^ ]*\).*/\1/p')"
+    hval="$(echo "$line" | sed -n 's/.* hash=\([^ ]*\).*/\1/p')"
+    mean="$(echo "$line" | sed -n 's/.* mean_ms=\([^ ]*\).*/\1/p')"
+    minv="$(echo "$line" | sed -n 's/.* min_ms=\([^ ]*\).*/\1/p')"
+    echo "$gname,$sr,$N,$nnzA,$nnzR,$csum,$hval,$mean,$minv" >> "$out_csv"
+}
+
+record_iters() {
+    local gname="$1"
+    local sr="$2"
+    local log_file="$3"
+    local out_csv="$4"
+    grep '^iter_check ' "$log_file" | while IFS= read -r line; do
+        local it nnzR csum hval
+        it="$(echo "$line" | sed -n 's/.* iter=\([^ ]*\).*/\1/p')"
+        nnzR="$(echo "$line" | sed -n 's/.* nnz=\([^ ]*\).*/\1/p')"
+        csum="$(echo "$line" | sed -n 's/.* checksum=\([^ ]*\).*/\1/p')"
+        hval="$(echo "$line" | sed -n 's/.* hash=\([^ ]*\).*/\1/p')"
+        echo "$gname,$sr,$it,$nnzR,$csum,$hval" >> "$out_csv"
+    done || true
+}
+
+VERIFY_FLAG=""
+if [ "$VERIFY_EACH_ITER" = "1" ]; then
+    VERIFY_FLAG="--verify-each-iter"
+fi
+
+TMP_LOG="$(mktemp)"
+trap 'rm -f "$TMP_LOG"' EXIT
+
+echo "=== [4/4] Running benchmarks (verify_each_iter=$VERIFY_EACH_ITER) ==="
+for mtx in "${GRAPH_FILES[@]}"; do
+    gname="$(basename "$mtx" .mtx)"
+    for sr in "${SEMIRING_LIST[@]}"; do
+        echo ">>> $gname [$sr] (GALATIC CUDA)..."
+        ./mxm_galatic "$mtx" "$sr" "$WARMUP" "$NITERS" $VERIFY_FLAG 2>&1 | tee "$TMP_LOG" || true
+        gal_line="$(grep '^galatic ' "$TMP_LOG" | tail -n1 || true)"
+        record_row "galatic" "$gname" "$sr" "$gal_line" "$OUT_GAL_CSV"
+        if [ "$VERIFY_EACH_ITER" = "1" ]; then
+            record_iters "$gname" "$sr" "$TMP_LOG" "$OUT_GAL_ITERS_CSV"
+        fi
+
+        echo ">>> $gname [$sr] (spla OpenCL)..."
+        SPLA_MXM_THREADS="$THREADS" \
+        SPLA_MXM_BLOCKS_PER_MP="$BLOCKS_PER_MP" \
+        SPLA_MXM_NNZ_PER_THREAD="$NNZ_PER_THREAD" \
+        SPLA_MXM_INPUT_ELEMENTS_PER_THREAD="$INPUT_PER_THREAD" \
+        SPLA_MXM_RETAIN_ELEMENTS_PER_THREAD="$RETAIN_PER_THREAD" \
+        SPLA_MXM_MAX_CHUNKS="$MAX_CHUNKS" \
+        SPLA_MXM_MAX_CHUNKS_GENERALIZED="$MAX_CHUNKS_GEN" \
+        SPLA_MXM_PATH_OPTIONS="$PATH_OPTIONS" \
+            ./mxm_spla "$mtx" "$sr" "$WARMUP" "$NITERS" $VERIFY_FLAG 2>&1 | tee "$TMP_LOG" || true
+        spla_line="$(grep '^spla ' "$TMP_LOG" | tail -n1 || true)"
+        record_row "spla" "$gname" "$sr" "$spla_line" "$OUT_SPLA_CSV"
+        if [ "$VERIFY_EACH_ITER" = "1" ]; then
+            record_iters "$gname" "$sr" "$TMP_LOG" "$OUT_SPLA_ITERS_CSV"
+        fi
+    done
+done
+
+THREADS="$THREADS" \
+BLOCKS_PER_MP="$BLOCKS_PER_MP" \
+NNZ_PER_THREAD="$NNZ_PER_THREAD" \
+INPUT_PER_THREAD="$INPUT_PER_THREAD" \
+RETAIN_PER_THREAD="$RETAIN_PER_THREAD" \
+MAX_CHUNKS="$MAX_CHUNKS" \
+MAX_CHUNKS_GEN="$MAX_CHUNKS_GEN" \
+PATH_OPTIONS="$PATH_OPTIONS" \
+python3 "$DIR/compare_galatic_vs_spla.py" \
+    "$OUT_GAL_CSV" "$OUT_SPLA_CSV" \
+    "$DIR/comparison_galatic_vs_spla.md" \
+    "$DIR/comparison_galatic_vs_spla.csv" \
+    "$OUT_GAL_ITERS_CSV" "$OUT_SPLA_ITERS_CSV"
+
+echo ""
+echo "Done! Outputs:"
+echo "  $OUT_GAL_CSV"
+echo "  $OUT_SPLA_CSV"
+echo "  $OUT_GAL_ITERS_CSV"
+echo "  $OUT_SPLA_ITERS_CSV"
+echo "  $DIR/comparison_galatic_vs_spla.md"
+echo "  $DIR/comparison_galatic_vs_spla.csv"
