@@ -66,6 +66,20 @@ def metrics_equal(items):
     )
 
 
+def fmt_metric(item):
+    if item is None or item.get("nnz") is None:
+        return "MISSING / FAILED"
+    h = item.get("hash") or "-"
+    return f"`nnz={item['nnz']}` / `cs={item['checksum']}` / `hash={h}`"
+
+
+def fmt_metric_plain(item):
+    if item is None or item.get("nnz") is None:
+        return "MISSING"
+    h = item.get("hash") or "-"
+    return f"nnz={item['nnz']}, cs={item['checksum']}, hash={h}"
+
+
 def main():
     gal_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("results_galatic.csv")
     spla_path = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("results_spla.csv")
@@ -75,6 +89,7 @@ def main():
     spla_iters_path = Path(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else None
     gb_path = Path(sys.argv[7]) if len(sys.argv) > 7 and sys.argv[7] else None
     gb_iters_path = Path(sys.argv[8]) if len(sys.argv) > 8 and sys.argv[8] else None
+    mismatch_md = Path(sys.argv[9]) if len(sys.argv) > 9 and sys.argv[9] else out_md.parent / "mismatch.md"
 
     if not gal_path.exists():
         print(f"ERROR: {gal_path} not found", file=sys.stderr)
@@ -165,6 +180,7 @@ def main():
     last_graph = None
     matches = 0
     total = 0
+    mismatch_records = []
 
     with out_csv.open("w", encoding="utf-8", newline="") as f_out:
         writer = csv.DictWriter(f_out, fieldnames=csv_fields)
@@ -218,9 +234,14 @@ def main():
                         iters_matched += 1
                     else:
                         failed_iters.append(it)
+                        mismatch_records.append((graph, sr, str(it), g_it.get(it), s_it.get(it), b_it.get(it)))
                 is_match = (iters_total > 0 and iters_matched == iters_total and final_match)
+                if not final_match and not failed_iters:
+                    mismatch_records.append((graph, sr, "final", g_final, s_final, b_final))
             else:
                 is_match = final_match
+                if not final_match:
+                    mismatch_records.append((graph, sr, "final", g_final, s_final, b_final))
 
             all_present = (g_mean is not None) and (s_mean is not None) and (not has_gb or b_mean is not None)
             if all_present:
@@ -312,6 +333,51 @@ def main():
     md_lines.extend(["", f"- **Совпадение `nnz(R)`, `checksum` и `hash` ({label}):** {matches}/{total}"])
     out_md.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
     print(f"Comparison written to {out_md} and {out_csv} ({matches}/{total} matched)")
+
+    if mismatch_records:
+        print(f"\n=== MISMATCHES DETECTED ({len(mismatch_records)}) ===", file=sys.stderr)
+        mm_lines = [
+            "# Несовпадения результатов (GALATIC vs spla vs GraphBLAS)" if has_gb else "# Несовпадения результатов (GALATIC vs spla)",
+            "",
+        ]
+        if has_gb:
+            mm_lines.extend([
+                "| Граф | Полукольцо | Итерация | GALATIC (`nnz` / `checksum` / `hash`) | spla (`nnz` / `checksum` / `hash`) | GraphBLAS (`nnz` / `checksum` / `hash`) |",
+                "| :--- | :--- | :---: | :--- | :--- | :--- |",
+            ])
+        else:
+            mm_lines.extend([
+                "| Граф | Полукольцо | Итерация | GALATIC (`nnz` / `checksum` / `hash`) | spla (`nnz` / `checksum` / `hash`) |",
+                "| :--- | :--- | :---: | :--- | :--- |",
+            ])
+
+        for graph, sr, it_lbl, gi, si, bi in mismatch_records:
+            if has_gb:
+                print(
+                    f"[MISMATCH] {graph} [{sr}] iter={it_lbl} | "
+                    f"GALATIC=({fmt_metric_plain(gi)}) | "
+                    f"spla=({fmt_metric_plain(si)}) | "
+                    f"GraphBLAS=({fmt_metric_plain(bi)})",
+                    file=sys.stderr,
+                )
+                mm_lines.append(
+                    f"| **{graph}** | `{sr}` | `{it_lbl}` | {fmt_metric(gi)} | {fmt_metric(si)} | {fmt_metric(bi)} |"
+                )
+            else:
+                print(
+                    f"[MISMATCH] {graph} [{sr}] iter={it_lbl} | "
+                    f"GALATIC=({fmt_metric_plain(gi)}) | "
+                    f"spla=({fmt_metric_plain(si)})",
+                    file=sys.stderr,
+                )
+                mm_lines.append(
+                    f"| **{graph}** | `{sr}` | `{it_lbl}` | {fmt_metric(gi)} | {fmt_metric(si)} |"
+                )
+        mismatch_md.write_text("\n".join(mm_lines) + "\n", encoding="utf-8")
+        print(f"Mismatch details written to {mismatch_md}", file=sys.stderr)
+    else:
+        mismatch_md.unlink(missing_ok=True)
+        print("All iterations and final results matched! (mismatch.md not created)")
 
 
 if __name__ == "__main__":

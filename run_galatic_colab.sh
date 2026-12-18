@@ -543,7 +543,8 @@ python3 "$DIR/compare_galatic_vs_spla.py" \
     "$DIR/comparison_galatic_vs_spla.md" \
     "$DIR/comparison_galatic_vs_spla.csv" \
     "$OUT_GAL_ITERS_CSV" "$OUT_SPLA_ITERS_CSV" \
-    "$OUT_GB_CSV" "$OUT_GB_ITERS_CSV"
+    "$OUT_GB_CSV" "$OUT_GB_ITERS_CSV" \
+    "$DIR/mismatch.md"
 
 echo ""
 echo "Done! Outputs:"
@@ -555,6 +556,7 @@ echo "  $OUT_SPLA_ITERS_CSV"
 echo "  $OUT_GB_ITERS_CSV"
 echo "  $DIR/comparison_galatic_vs_spla.md"
 echo "  $DIR/comparison_galatic_vs_spla.csv"
+[ -f "$DIR/mismatch.md" ] && echo "  $DIR/mismatch.md"
 
 if [ "${#FAILED_ITEMS[@]}" -gt 0 ]; then
     echo "" >&2

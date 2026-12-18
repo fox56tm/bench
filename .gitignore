@@ -20,4 +20,5 @@ iter_checks_spla.csv
 iter_checks_graphblas.csv
 comparison_galatic_vs_spla.csv
 comparison_galatic_vs_spla.md
+mismatch.md
 bench_errors.log
