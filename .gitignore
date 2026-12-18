@@ -14,7 +14,10 @@ mxm_spla_vtune
 *.tar.gz
 results_galatic.csv
 results_spla.csv
+results_graphblas.csv
 iter_checks_galatic.csv
 iter_checks_spla.csv
+iter_checks_graphblas.csv
 comparison_galatic_vs_spla.csv
 comparison_galatic_vs_spla.md
+bench_errors.log
